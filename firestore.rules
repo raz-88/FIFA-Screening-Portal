@@ -1,0 +1,96 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'ADMIN';
+    }
+
+    function userRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isMatchingHostelDesk() {
+      return isSignedIn()
+        && userRole() in ['SBH', 'NBH', 'SQ', 'VS'];
+    }
+
+    function isCheckpointDesk() {
+      return isSignedIn()
+        && userRole() in ['SECURITY', 'SB_ENTRANCE', 'VENUE_301', 'VENUE_501'];
+    }
+
+    function hasAttendanceFieldsOnly() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+        .hasOnly(['checkOut', 'checkIn', 'checkpoints', 'currentStatus', 'lastAttendanceEvent']);
+    }
+
+    function isHostelAttendanceUpdate() {
+      return isMatchingHostelDesk()
+        && resource.data.hostelRole == userRole()
+        && hasAttendanceFieldsOnly()
+        && request.resource.data.checkpoints.diff(resource.data.checkpoints).affectedKeys()
+          .hasOnly(['hostelDeparture', 'hostelReturn'])
+        && request.resource.data.currentStatus in ['CHECKED_OUT', 'CHECKED_IN'];
+    }
+
+    function isSecurityAttendanceUpdate() {
+      return isSignedIn() && userRole() == 'SECURITY'
+        && hasAttendanceFieldsOnly()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['checkpoints', 'currentStatus', 'lastAttendanceEvent'])
+        && request.resource.data.checkpoints.diff(resource.data.checkpoints).affectedKeys()
+          .hasOnly(['securityCheckIn', 'securityCheckOut'])
+        && request.resource.data.currentStatus in ['SECURITY_CHECKED_IN', 'SECURITY_CHECKED_OUT'];
+    }
+
+    function isSBEntranceAttendanceUpdate() {
+      return isSignedIn() && userRole() == 'SB_ENTRANCE'
+        && hasAttendanceFieldsOnly()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['checkpoints', 'currentStatus', 'lastAttendanceEvent'])
+        && request.resource.data.checkpoints.diff(resource.data.checkpoints).affectedKeys()
+          .hasOnly(['sbEntranceCheckIn', 'sbEntranceCheckOut'])
+        && request.resource.data.currentStatus in ['SB_ENTRANCE_CHECKED_IN', 'SB_ENTRANCE_CHECKED_OUT'];
+    }
+
+    function isVenueAttendanceUpdate() {
+      return isSignedIn() && userRole() in ['VENUE_301', 'VENUE_501']
+        && hasAttendanceFieldsOnly()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['checkpoints', 'currentStatus', 'lastAttendanceEvent'])
+        && request.resource.data.checkpoints.diff(resource.data.checkpoints).affectedKeys()
+          .hasOnly(['venueCheckIn', 'venueCheckOut'])
+        && request.resource.data.currentStatus in ['VENUE_301_CHECKED_IN', 'VENUE_301_CHECKED_OUT', 'VENUE_501_CHECKED_IN', 'VENUE_501_CHECKED_OUT'];
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /students/{studentId} {
+      allow read: if isSignedIn();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || isHostelAttendanceUpdate()
+        || isSecurityAttendanceUpdate() || isSBEntranceAttendanceUpdate()
+        || isVenueAttendanceUpdate();
+
+      match /attendanceLogs/{logId} {
+        allow read: if isSignedIn();
+        allow create: if isAdmin() || ((isMatchingHostelDesk()
+            && get(/databases/$(database)/documents/students/$(studentId)).data.hostelRole == userRole()
+            || isCheckpointDesk())
+          && request.resource.data.userId == request.auth.uid
+          && request.resource.data.userRole == userRole());
+        allow update, delete: if false;
+      }
+    }
+  }
+}

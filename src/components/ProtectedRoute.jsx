@@ -1,0 +1,3 @@
+import { Navigate, useLocation } from 'react-router-dom'
+import { useAuth } from '../context/AuthContext'
+export default function ProtectedRoute({ children, allowedRoles }) { const { currentUser, userRole, loading } = useAuth(); const location = useLocation(); if (loading) return <div className="page-loader">Loading portal…</div>; if (!currentUser) return <Navigate to="/login" replace state={{ from: location }} />; if (allowedRoles && (!userRole || !allowedRoles.includes(userRole))) return <div className="access-denied"><div><h1>Access restricted</h1><p>Your assigned role does not have access to this page.</p></div></div>; return children }
